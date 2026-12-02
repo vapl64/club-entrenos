@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5a3f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Entrenos del club</title>
+<style>
+:root{--bg:#eef2ec;--card:#fff;--ink:#17241c;--mut:#5b6b60;--line:#d5ddd3;--g:#1f5a3f;--gt:#fff;--o:#e8590c;--ok:#1f7a4d;--warn:#b4520a}
+@media (prefers-color-scheme:dark){:root{--bg:#101a14;--card:#18261d;--ink:#e8efe9;--mut:#9bad9f;--line:#2b3d31;--g:#5fbf8b;--gt:#0c1710;--o:#ff8a4c;--ok:#5fd397;--warn:#ffb070}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:560px;margin:0 auto;padding:16px 16px 48px}
+header{display:flex;justify-content:space-between;align-items:center;margin:8px 0 16px;gap:8px}
+h1{font-size:26px;margin:0;font-weight:800}h2{font-size:20px;margin:0 0 4px;font-weight:800}
+.mut{color:var(--mut);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.click{cursor:pointer}.row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+button,.btn{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 16px;background:var(--g);color:var(--gt);cursor:pointer;display:inline-block;text-decoration:none;text-align:center}
+button.sec,.btn.sec{background:transparent;color:var(--g);border:1px solid var(--g)}
+button.warn{background:transparent;color:var(--warn);border:1px solid var(--warn)}
+.full{width:100%;margin-top:10px}button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--o);outline-offset:2px}
+input{font:inherit;width:100%;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);margin:4px 0 10px}
+label{font-size:14px;font-weight:600}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--bg);border:1px solid var(--line);white-space:nowrap}
+.tag.ok{color:var(--ok);border-color:var(--ok)}.tag.warn{color:var(--warn);border-color:var(--warn)}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--line);border-radius:10px;margin:6px 0;cursor:pointer}
+.opt input{width:auto;margin:4px 0 0}
+.box{border-left:4px solid var(--o);background:var(--bg);padding:10px 12px;border-radius:6px;margin:10px 0}
+.back{background:none;color:var(--g);padding:6px 0;margin-bottom:6px}
+.pill{display:flex;gap:6px;margin-bottom:14px}.pill button{flex:1}
+</style>
+</head>
+<body>
+<main id="app"><p class="mut">Cargando…</p></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+/* ===== CONFIGURA AQUÍ (Supabase > Project Settings > API) ===== */
+const SB_URL="https://ozgdryysyqckcicpgysf.supabase.co";
+const SB_KEY="sb_publishable_JcBnaHgfOGLle9hW7OoXUg_jEOyJpFC";
+/* ============================================================== */
+const sb=supabase.createClient(SB_URL,SB_KEY);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=s=>new Date(s).toLocaleString("es-CO",{weekday:"long",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"});
+const pad=n=>String(n).padStart(2,"0");
+const loc=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const money=n=>Number(n)>0?"$"+Number(n).toLocaleString("es-CO"):"Gratis";
+const safeUrl=u=>/^https:\/\//.test(u||"")?u:"";
+function autoCierre(ini){const d=new Date(ini);if(isNaN(d))return"";const wk=d.getDay()==0||d.getDay()==6;
+ if(wk&&d.getHours()<12){d.setDate(d.getDate()-1);d.setHours(12,0,0,0)}else if(wk)d.setHours(10,0,0,0);else d.setHours(12,0,0,0);return loc(d)}
+let session=null,prof=null,T=[],R=[],C={},cfg={},view="list",sel=null,tab="prox",mode="in",toast="";
+const admin=()=>prof&&prof.is_admin;
+const open=t=>new Date()<new Date(t.cierre);
+const mine=id=>R.find(r=>r.training_id===id&&r.user_id===session.user.id);
+const cnt=id=>C[id]||0;
+const pdfUrl=t=>t.pdf_path?sb.storage.from("mapas").getPublicUrl(t.pdf_path).data.publicUrl:"";
+
+async function boot(){
+ if(!session){view="auth";return render()}
+ const p=await sb.from("profiles").select("*").eq("id",session.user.id).maybeSingle();prof=p.data;
+ if(view==="auth")view="list";await load();
+}
+async function load(){
+ if(!session)return;
+ const [t,r,c,g]=await Promise.all([sb.from("trainings").select("*").order("inicio"),sb.from("rsvps").select("*,profiles(nombre)"),sb.from("training_counts").select("*"),sb.from("config").select("*").eq("id",1).maybeSingle()]);
+ T=t.data||[];R=r.data||[];C={};(c.data||[]).forEach(x=>C[x.training_id]=Number(x.total));cfg=g.data||{};render();
+}
+function render(){
+ if(document.activeElement&&document.activeElement.tagName==="INPUT")return;
+ let h=`<header><h1>Entrenos</h1>${session?`<div><span class="tag">${admin()?"Entrenador":"Miembro"}</span> <button class="sec" style="padding:6px 10px" data-act="out">Salir</button></div>`:""}</header>`;
+ if(toast)h+=`<div class="box">${esc(toast)}</div>`;
+ h+=view==="auth"?auth():view==="list"?list():view==="detail"?detail():view==="new"?form():conf();
+ $("#app").innerHTML=h;
+}
+function auth(){
+ return `<div class="card"><div class="pill"><button class="${mode=="in"?"":"sec"}" data-act="mode" data-v="in">Entrar</button><button class="${mode=="up"?"":"sec"}" data-act="mode" data-v="up">Crear cuenta</button></div>
+ ${mode=="up"?'<label for="a-n">Tu nombre</label><input id="a-n" autocomplete="name">':""}
+ <label for="a-e">Correo</label><input id="a-e" type="email" autocomplete="email"><label for="a-p">Contraseña (mínimo 6 caracteres)</label><input id="a-p" type="password" autocomplete="${mode=="up"?"new-password":"current-password"}">
+ <button class="full" data-act="auth">${mode=="up"?"Crear cuenta":"Entrar"}</button></div>
+ <p class="mut">Para instalarla: en Android toca el menú del navegador y “Instalar app”. En iPhone abre el enlace en Safari, toca Compartir y “Agregar a pantalla de inicio”.</p>`;
+}
+function list(){
+ const now=new Date(),up=T.filter(t=>new Date(t.inicio)>=now-108e5),past=T.filter(t=>!up.includes(t)).reverse();
+ let h="";
+ if(admin())h+=`<div class="pill"><button data-act="new">Crear entreno</button><button class="sec" data-act="conf">Datos de pago</button></div>`;
+ h+=`<div class="pill"><button class="${tab=="prox"?"":"sec"}" data-act="tab" data-v="prox">Próximos</button><button class="${tab=="past"?"":"sec"}" data-act="tab" data-v="past">Anteriores</button></div>`;
+ const arr=tab=="prox"?up:past;
+ if(!arr.length)h+=`<div class="card"><h2>${tab=="prox"?"No hay entrenos próximos":"Aún no hay entrenos anteriores"}</h2><p class="mut">${admin()&&tab=="prox"?"Crea el primero con el botón de arriba.":"Cuando el entrenador publique uno, aparecerá aquí."}</p></div>`;
+ arr.forEach(t=>{const m=mine(t.id),o=open(t);
+  h+=`<div class="card click" tabindex="0" data-act="open" data-id="${t.id}"><div class="row"><h2>${esc(t.titulo)}</h2>${m?'<span class="tag ok">Confirmado</span>':o?'<span class="tag">Abierto</span>':'<span class="tag warn">Cerrado</span>'}</div><div>${esc(fmt(t.inicio))}</div><div class="mut">${esc(t.lugar||"")} · ${money(t.precio)}${t.cupo?` · ${cnt(t.id)}/${t.cupo} cupos`:""}</div>${o&&!m?`<div class="mut">Inscripción hasta ${esc(fmt(t.cierre))}</div>`:""}</div>`});
+ return h;
+}
+function detail(){
+ const t=T.find(x=>x.id===sel);if(!t){view="list";return list()}
+ const m=mine(t.id),o=open(t),full=t.cupo&&cnt(t.id)>=t.cupo,mu=safeUrl(t.maps),pu=pdfUrl(t);
+ let h=`<button class="back" data-act="back">← Volver</button><div class="card"><h2>${esc(t.titulo)}</h2><div>${esc(fmt(t.inicio))}</div><div class="mut">${esc(t.lugar||"")} · ${money(t.precio)}</div><div class="mut">${o?"Inscripción abierta hasta "+esc(fmt(t.cierre)):"Inscripciones cerradas"}</div>`;
+ if(m){
+  h+=`<div class="box"><b>Asistencia confirmada.</b> `;
+  if(!(t.precio>0))h+="Este entreno no tiene costo.";
+  else if(m.metodo=="efectivo")h+=`Recuerda pagar ${money(t.precio)} en efectivo al empezar el entreno.`;
+  else h+=m.pago=="recibido"?"Pago recibido, gracias.":`Paga ${money(t.precio)} a esta llave:<br><b>${esc(cfg.llave||"El entrenador aún no ha configurado la llave")}</b>${cfg.titular?"<br>"+esc(cfg.titular):""}<br><button class="sec" data-act="copy">Copiar llave</button>${m.pago=="reportado"?'<div class="mut">Avisaste que ya pagaste. El entrenador lo verificará.</div>':'<button class="full" data-act="paid">Ya pagué</button>'}`;
+  h+=`</div>`;
+  const u=mu||(t.lugar?"https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(t.lugar):"");
+  if(u)h+=`<a class="btn full" href="${esc(u)}" target="_blank" rel="noopener">Ver punto de encuentro en el mapa</a>`;
+  if(pu&&new Date()>=new Date(t.inicio))h+=`<a class="btn full sec" href="${esc(pu)}" target="_blank" rel="noopener">Descargar mapa en PDF</a>`;
+  else if(pu)h+=`<div class="mut" style="margin-top:10px">El mapa en PDF estará disponible cuando empiece el entreno.</div>`;
+  if(o)h+=`<button class="warn full" data-act="cancel">Cancelar mi asistencia</button>`;
+ }else if(!o)h+=`<div class="box">Las inscripciones de este entreno ya cerraron.</div>`;
+ else if(full)h+=`<div class="box">No quedan cupos.</div>`;
+ else{
+  if(t.precio>0)h+=`<p><b>¿Cómo vas a pagar?</b></p><label class="opt"><input type="radio" name="pay" value="efectivo" checked><span>Efectivo al empezar el entreno</span></label><label class="opt"><input type="radio" name="pay" value="llave"><span>Llave (te mostraré los datos)</span></label>`;
+  h+=`<button class="full" data-act="go">Confirmar asistencia</button>`;
+ }
+ h+=`</div>`;
+ if(admin()){
+  const rs=R.filter(r=>r.training_id===t.id);
+  h+=`<div class="card"><h2>Inscritos (${rs.length}${t.cupo?"/"+t.cupo:""})</h2>`;
+  if(!rs.length)h+=`<p class="mut">Nadie se ha inscrito todavía.</p>`;
+  rs.forEach(r=>{h+=`<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><div>${esc(r.profiles?.nombre||"Sin nombre")}<div class="mut">${r.metodo=="llave"?"Llave":"Efectivo"} · ${r.pago=="recibido"?"Pagado":r.pago=="reportado"?"Dice que pagó":"Pendiente"}</div></div><button class="${r.pago=="recibido"?"sec":""}" data-act="mark" data-id="${r.id}">${r.pago=="recibido"?"Deshacer":"Marcar pagado"}</button></div>`});
+  h+=`</div><div class="card"><label>Mapa en PDF (los inscritos lo ven al empezar el entreno)</label><input type="file" id="pdf" accept="application/pdf"><button class="sec full" data-act="pdf">Subir PDF</button><button class="sec full" data-act="edit">Editar entreno</button><button class="warn full" data-act="del">Eliminar entreno</button></div>`;
+ }
+ return h;
+}
+function form(){
+ const t=sel&&view=="new"&&window._edit?T.find(x=>x.id===sel):null,v=(k,d="")=>esc(t?(t[k]??d):d),dt=k=>t?loc(new Date(t[k])):"";
+ return `<button class="back" data-act="back">← Volver</button><div class="card"><h2>${t?"Editar entreno":"Nuevo entreno"}</h2>
+<label for="f-t">Nombre</label><input id="f-t" value="${v("titulo")}" placeholder="Ej. Entreno de sprint">
+<label for="f-i">Fecha y hora</label><input id="f-i" type="datetime-local" value="${dt("inicio")}">
+<label for="f-c">Cierre de inscripción (se calcula solo, puedes cambiarlo)</label><input id="f-c" type="datetime-local" value="${dt("cierre")}" ${t?'data-m="1"':""}>
+<label for="f-l">Lugar</label><input id="f-l" value="${v("lugar")}" placeholder="Ej. Parque del Perro, entrada principal">
+<label for="f-m">Enlace de Google Maps (opcional)</label><input id="f-m" value="${v("maps")}" placeholder="https://maps.app.goo.gl/…">
+<label for="f-p">Precio (COP, 0 si es gratis)</label><input id="f-p" type="number" min="0" value="${v("precio",0)}">
+<label for="f-q">Cupo máximo (0 = sin límite)</label><input id="f-q" type="number" min="0" value="${v("cupo",0)}">
+<button class="full" data-act="save">${t?"Guardar cambios":"Publicar entreno"}</button></div>`;
+}
+function conf(){
+ return `<button class="back" data-act="back">← Volver</button><div class="card"><h2>Datos de pago por Llave</h2><p class="mut">Se muestran a los miembros que elijan pagar por Llave.</p>
+<label for="c-l">Llave</label><input id="c-l" value="${esc(cfg.llave||"")}"><label for="c-t">Nombre del titular (opcional)</label><input id="c-t" value="${esc(cfg.titular||"")}">
+<button class="full" data-act="savecfg">Guardar</button></div>`;
+}
+function say(m){toast=m;render();setTimeout(()=>{toast="";render()},4000)}
+async function act(el){
+ const a=el.dataset.act,id=el.dataset.id,uid=session?.user?.id;
+ const chk=r=>{if(r&&r.error)throw r.error;return r};
+ try{
+ if(a=="open"){sel=id;view="detail";window._edit=false;toast=""}
+ else if(a=="back")view="list";
+ else if(a=="tab")tab=el.dataset.v;
+ else if(a=="mode")mode=el.dataset.v;
+ else if(a=="new"){window._edit=false;sel=null;view="new"}
+ else if(a=="edit"){window._edit=true;view="new"}
+ else if(a=="conf")view="conf";
+ else if(a=="out"){await sb.auth.signOut();T=[];R=[];prof=null}
+ else if(a=="auth"){
+  const e=$("#a-e").value.trim(),p=$("#a-p").value;if(!e||p.length<6)return say("Escribe tu correo y una contraseña de 6 o más caracteres.");
+  if(mode=="up"){const n=$("#a-n").value.trim();if(!n)return say("Escribe tu nombre.");chk(await sb.auth.signUp({email:e,password:p,options:{data:{nombre:n}}}))}
+  else chk(await sb.auth.signInWithPassword({email:e,password:p}));
+  return;
+ }
+ else if(a=="go"){const r=document.querySelector("input[name=pay]:checked");
+  chk(await sb.from("rsvps").insert({training_id:sel,user_id:uid,metodo:r?r.value:"efectivo"}));await load();say("Listo, tu asistencia está confirmada.");return}
+ else if(a=="cancel"){chk(await sb.from("rsvps").delete().eq("training_id",sel).eq("user_id",uid));await load()}
+ else if(a=="paid"){chk(await sb.from("rsvps").update({pago:"reportado"}).eq("training_id",sel).eq("user_id",uid));await load()}
+ else if(a=="copy"){try{await navigator.clipboard.writeText(cfg.llave||"");say("Llave copiada.")}catch(e){say("Copia la llave manualmente.")}return}
+ else if(a=="mark"){const r=R.find(x=>x.id===id);chk(await sb.from("rsvps").update({pago:r.pago=="recibido"?"pendiente":"recibido"}).eq("id",id));await load()}
+ else if(a=="del"){if(confirm("¿Eliminar este entreno y sus inscripciones?")){chk(await sb.from("trainings").delete().eq("id",sel));view="list";await load()}}
+ else if(a=="pdf"){const f=$("#pdf").files[0];if(!f)return say("Elige un PDF primero.");
+  const path=sel+".pdf";chk(await sb.storage.from("mapas").upload(path,f,{upsert:true,contentType:"application/pdf"}));
+  chk(await sb.from("trainings").update({pdf_path:path+"?v="+Date.now()}).eq("id",sel));await load();say("PDF subido.");return}
+ else if(a=="save"){
+  const g=i=>$("#"+i).value.trim(),t=g("f-t"),i=g("f-i");let c=g("f-c");
+  if(!t||!i)return say("Falta el nombre o la fecha y hora.");if(!c)c=autoCierre(i);
+  const row={titulo:t,inicio:new Date(i).toISOString(),cierre:new Date(c).toISOString(),lugar:g("f-l"),maps:g("f-m"),precio:Number(g("f-p"))||0,cupo:Number(g("f-q"))||0};
+  chk(window._edit?await sb.from("trainings").update(row).eq("id",sel):await sb.from("trainings").insert(row));
+  view="list";await load();say("Entreno guardado.");return}
+ else if(a=="savecfg"){chk(await sb.from("config").upsert({id:1,llave:$("#c-l").value.trim(),titular:$("#c-t").value.trim()}));view="list";await load();say("Datos guardados.");return}
+ }catch(e){say(e.message&&/row-level|policy/i.test(e.message)?"No se pudo: la inscripción ya cerró, no hay cupos o no tienes permiso.":"Error: "+(e.message||"inténtalo de nuevo."));return}
+ render();
+}
+document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if(el)act(el)});
+document.addEventListener("keydown",e=>{if(e.key=="Enter"){if(e.target.classList.contains("click"))act(e.target);else if(e.target.id=="a-p")act({dataset:{act:"auth"}})}});
+document.addEventListener("input",e=>{if(e.target.id=="f-i"){const c=$("#f-c");if(c&&!c.dataset.m)c.value=autoCierre(e.target.value)}if(e.target.id=="f-c")e.target.dataset.m=1});
+sb.auth.onAuthStateChange((_,s)=>{session=s;boot()});
+sb.auth.getSession().then(({data})=>{session=data.session;boot()});
+setInterval(()=>{if(session)load()},60000);
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
